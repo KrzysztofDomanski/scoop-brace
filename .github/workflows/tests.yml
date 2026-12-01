@@ -1,0 +1,95 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only token. Actions are pinned to commit SHAs so a moved tag cannot
+# change what runs; the comment gives the release each SHA belongs to.
+permissions:
+  contents: read
+
+jobs:
+  manifest:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    env:
+      # ScoopInstaller/Install master on 2026-08-28. A commit SHA, not a branch,
+      # so the installer script cannot change between runs.
+      SCOOP_INSTALLER_COMMIT: 1e2f334083d609986d8c8bc9e31ae8e87c39fab4
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Check the manifest keys
+        run: |
+          $manifest = Get-Content -LiteralPath 'bucket\brace.json' -Raw | ConvertFrom-Json
+          $required = @(
+              'version', 'description', 'homepage', 'license', 'bin', 'checkver.github',
+              'architecture.64bit.url', 'architecture.64bit.hash', 'architecture.64bit.extract_dir',
+              'autoupdate.architecture.64bit.url', 'autoupdate.architecture.64bit.extract_dir',
+              'autoupdate.hash.url', 'autoupdate.hash.regex'
+          )
+          foreach ($path in $required) {
+              $value = $manifest
+              foreach ($name in $path -split '\.') {
+                  if (($null -eq $value) -or ($value.PSObject.Properties.Name -notcontains $name)) {
+                      throw "error: bucket\brace.json has no $path; compare the file with tests/packaging/fixtures/brace.json in the brace repo"
+                  }
+                  $value = $value.$name
+              }
+          }
+          $version = $manifest.version
+          $release = $manifest.architecture.'64bit'
+          $expectedUrl = "https://github.com/KrzysztofDomanski/brace/releases/download/v$version/brace-$version-Windows-AMD64.zip"
+          if ($release.url -cne $expectedUrl) {
+              throw "error: architecture.64bit.url is '$($release.url)', expected '$expectedUrl'"
+          }
+          if ($release.hash -cnotmatch '^[0-9a-f]{64}\z') {
+              throw "error: architecture.64bit.hash is '$($release.hash)'; copy the 64 hex digits for the zip from the release's SHA256SUMS"
+          }
+          if ($release.extract_dir -cne "brace-$version-Windows-AMD64") {
+              throw "error: architecture.64bit.extract_dir is '$($release.extract_dir)', expected 'brace-$version-Windows-AMD64'"
+          }
+          if ($manifest.license -cne 'MIT') {
+              throw "error: license is '$($manifest.license)', expected 'MIT'"
+          }
+          if ($manifest.bin -cne 'bin\brace.exe') {
+              throw "error: bin is '$($manifest.bin)', expected 'bin\brace.exe'"
+          }
+      # The runner account is an administrator, which the Scoop installer
+      # refuses unless told otherwise.
+      - name: Install Scoop
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'install-scoop.ps1'
+          Invoke-WebRequest -UseBasicParsing -OutFile $installer `
+              -Uri "https://raw.githubusercontent.com/ScoopInstaller/Install/$env:SCOOP_INSTALLER_COMMIT/install.ps1"
+          & $installer -RunAsAdmin
+          # $LASTEXITCODE stays unset when the installer succeeds without
+          # calling exit, so its result is read from $? instead.
+          if (-not $?) {
+              throw 'error: the Scoop installer failed; its output above says why'
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE 'scoop\shims')
+      - name: Install brace from the manifest
+        run: |
+          scoop install .\bucket\brace.json
+          if ($LASTEXITCODE -ne 0) {
+              throw "error: scoop install exited with $LASTEXITCODE; its output above says why"
+          }
+      # The expected version comes from the manifest, so this step needs no
+      # edit when update_packages.py moves it to a new release.
+      - name: Check brace --version
+        run: |
+          $version = (Get-Content -LiteralPath 'bucket\brace.json' -Raw | ConvertFrom-Json).version
+          $actual = (& brace --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) {
+              throw "error: brace --version exited with $LASTEXITCODE; its output above says why"
+          }
+          if ($actual -cne "brace $version") {
+              throw "error: brace --version printed '$actual', expected 'brace $version'"
+          }

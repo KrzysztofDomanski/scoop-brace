@@ -1,0 +1,29 @@
+{
+  "version": "0.1.0",
+  "description": "Cargo-style command-line front end for CMake projects",
+  "homepage": "https://github.com/KrzysztofDomanski/brace",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/KrzysztofDomanski/brace/releases/download/v0.1.0/brace-0.1.0-Windows-AMD64.zip",
+      "hash": "65733da40acfab3e94a6a65f6ee3d04ecdeaab41c873d2c9a5ec284964e167d7",
+      "extract_dir": "brace-0.1.0-Windows-AMD64"
+    }
+  },
+  "bin": "bin\\brace.exe",
+  "checkver": {
+    "github": "https://github.com/KrzysztofDomanski/brace"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/KrzysztofDomanski/brace/releases/download/v$version/brace-$version-Windows-AMD64.zip",
+        "extract_dir": "brace-$version-Windows-AMD64"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS",
+      "regex": "$sha256\\s+$basename"
+    }
+  }
+}

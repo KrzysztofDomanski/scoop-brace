@@ -1,0 +1,48 @@
+# scoop-brace
+
+The [Scoop](https://scoop.sh) bucket for [brace](https://github.com/KrzysztofDomanski/brace), a Cargo-style command-line front end for CMake projects.
+
+## Install
+
+```powershell
+scoop bucket add brace https://github.com/KrzysztofDomanski/scoop-brace
+scoop install brace
+```
+
+Scoop downloads the Windows zip from the brace release, checks it against the SHA-256 hash in `bucket/brace.json` and puts `brace` on your `PATH` through its shims. Run `brace --version` to check the install.
+
+## Update
+
+```powershell
+scoop update
+scoop update brace
+```
+
+The first command pulls the latest manifest from this bucket; the second installs the version it names.
+
+## Uninstall
+
+```powershell
+scoop uninstall brace
+scoop bucket rm brace
+```
+
+## Supported systems
+
+Windows x64. Windows on ARM64 gets the same x64 build, which runs under emulation. For Linux and macOS, see the install options in the [brace README](https://github.com/KrzysztofDomanski/brace#install).
+
+## How the manifest is updated
+
+Each brace release publishes the zip and a `SHA256SUMS` file. After a release, the brace repo's `scripts/update_packages.py` rewrites the version, URL, hash and `extract_dir` in `bucket/brace.json` from that `SHA256SUMS`:
+
+```sh
+python scripts/update_packages.py --version X.Y.Z --bucket ../scoop-brace
+```
+
+It changes nothing else in the file and never runs git. The change is then reviewed, committed and pushed here by hand. The manifest also has `checkver` and `autoupdate` entries, so Scoop's `checkver.ps1 -u` can make the same update, taking the hash from the release's `SHA256SUMS`.
+
+On every push and pull request, `.github/workflows/tests.yml` checks that the manifest has the keys Scoop needs, installs Scoop, installs brace from `bucket/brace.json` and checks that `brace --version` prints the manifest's version.
+
+## License
+
+MIT, the same as brace. See [LICENSE](LICENSE).
