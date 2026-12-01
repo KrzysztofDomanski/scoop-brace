@@ -28,42 +28,83 @@ jobs:
       - name: Check the manifest keys
         run: |
           $manifest = Get-Content -LiteralPath 'bucket\brace.json' -Raw | ConvertFrom-Json
-          $required = @(
-              'version', 'description', 'homepage', 'license', 'bin', 'checkver.github',
-              'architecture.64bit.url', 'architecture.64bit.hash', 'architecture.64bit.extract_dir',
-              'autoupdate.architecture.64bit.url', 'autoupdate.architecture.64bit.extract_dir',
-              'autoupdate.hash.url', 'autoupdate.hash.regex'
-          )
-          function Get-ManifestValue([string]$path) {
-              $value = $manifest
-              foreach ($name in $path -split '\.') {
-                  if (($null -eq $value) -or ($value.PSObject.Properties.Name -notcontains $name)) {
-                      throw "error: bucket\brace.json has no $path; restore it from the last commit where this check passed"
-                  }
-                  $value = $value.$name
-              }
-              return $value
+          # Every key the manifest may have, by the path of the object that holds
+          # it; '' is the top level. Scoop acts on keys this step never reads,
+          # such as other architectures and install scripts, so any key not listed
+          # here fails, and every key listed must exist. Names are compared
+          # case-sensitively because Scoop reads them in any case.
+          $allowedKeys = [ordered]@{
+              '' = @('version', 'description', 'homepage', 'license', 'architecture', 'bin', 'checkver', 'autoupdate')
+              'architecture' = @('64bit')
+              'architecture.64bit' = @('url', 'hash', 'extract_dir')
+              'checkver' = @('github')
+              'autoupdate' = @('architecture', 'hash')
+              'autoupdate.architecture' = @('64bit')
+              'autoupdate.architecture.64bit' = @('url', 'extract_dir')
+              'autoupdate.hash' = @('url', 'regex')
           }
-          foreach ($path in $required) {
-              $null = Get-ManifestValue $path
+          function Assert-ManifestKeys($object, [string]$path) {
+              $names = @($object.PSObject.Properties.Name)
+              foreach ($name in $names) {
+                  if ($allowedKeys[$path] -cnotcontains $name) {
+                      throw "error: unexpected key $(Join-KeyPath $path $name); bucket\brace.json may only have the keys listed in .github/workflows/tests.yml"
+                  }
+              }
+              foreach ($name in $allowedKeys[$path]) {
+                  $child = Join-KeyPath $path $name
+                  if ($names -cnotcontains $name) {
+                      throw "error: bucket\brace.json has no $child; restore it from the last commit where this check passed"
+                  }
+                  $value = $object.$name
+                  if ($allowedKeys.Contains($child)) {
+                      if ($value -isnot [System.Management.Automation.PSCustomObject]) {
+                          throw "error: $child must be an object with the keys $($allowedKeys[$child] -join ', ')"
+                      }
+                      Assert-ManifestKeys $value $child
+                  } elseif ($value -is [array]) {
+                      throw "error: $child is an array; it must be a single string"
+                  } elseif ($value -isnot [string]) {
+                      throw "error: $child must be a single string"
+                  }
+              }
+          }
+          function Join-KeyPath([string]$path, [string]$name) {
+              if ($path) { return "$path.$name" }
+              return $name
+          }
+          Assert-ManifestKeys $manifest ''
+          # The same rule as VERSION_PATTERN in brace's release_assets.py. The
+          # version goes into the download URL and Scoop's install folder, where
+          # characters such as / or # would lead elsewhere. [0-9] because \d
+          # also matches non-ASCII digits.
+          $version = $manifest.version
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') {
+              throw "error: version is '$version', expected three numbers such as 0.1.0, as update_packages.py writes it"
           }
           # Fixed strings, not values read from the manifest, so a pull request
-          # cannot point the bucket at another host. Single quotes keep $version
-          # and $baseurl literal; Scoop fills them in when it updates.
+          # that points the bucket at another host fails here unless it also edits
+          # this file. Single quotes keep $version and $baseurl literal; Scoop
+          # fills them in when it updates.
+          $repo = 'https://github.com/KrzysztofDomanski/brace'
           $official = [ordered]@{
-              'homepage' = 'https://github.com/KrzysztofDomanski/brace'
-              'checkver.github' = 'https://github.com/KrzysztofDomanski/brace'
-              'autoupdate.architecture.64bit.url' = 'https://github.com/KrzysztofDomanski/brace/releases/download/v$version/brace-$version-Windows-AMD64.zip'
+              'homepage' = $repo
+              'license' = 'MIT'
+              'bin' = 'bin\brace.exe'
+              'checkver.github' = $repo
+              'autoupdate.architecture.64bit.url' = $repo + '/releases/download/v$version/brace-$version-Windows-AMD64.zip'
               'autoupdate.architecture.64bit.extract_dir' = 'brace-$version-Windows-AMD64'
               'autoupdate.hash.url' = '$baseurl/SHA256SUMS'
+              'autoupdate.hash.regex' = '$sha256\s+$basename'
           }
           foreach ($path in $official.Keys) {
-              $actual = Get-ManifestValue $path
+              $actual = $manifest
+              foreach ($name in $path -split '\.') {
+                  $actual = $actual.$name
+              }
               if ($actual -cne $official[$path]) {
                   throw "error: $path is '$actual', expected '$($official[$path])'"
               }
           }
-          $version = $manifest.version
           $release = $manifest.architecture.'64bit'
           # Derive the expected values from the autoupdate templates, so the
           # concrete fields and the templates cannot drift apart.
@@ -73,21 +114,11 @@ jobs:
           if ($release.url -cne $expectedUrl) {
               throw "error: architecture.64bit.url is '$($release.url)', expected '$expectedUrl'"
           }
-          $releasePrefix = 'https://github.com/KrzysztofDomanski/brace/releases/download/'
-          if (-not $release.url.StartsWith($releasePrefix, [StringComparison]::Ordinal)) {
-              throw "error: architecture.64bit.url is '$($release.url)', expected it to start with '$releasePrefix'"
-          }
           if ($release.hash -cnotmatch '^[0-9a-f]{64}\z') {
               throw "error: architecture.64bit.hash is '$($release.hash)'; copy the 64 hex digits for the zip from the release's SHA256SUMS"
           }
           if ($release.extract_dir -cne $expectedDir) {
               throw "error: architecture.64bit.extract_dir is '$($release.extract_dir)', expected '$expectedDir'"
-          }
-          if ($manifest.license -cne 'MIT') {
-              throw "error: license is '$($manifest.license)', expected 'MIT'"
-          }
-          if ($manifest.bin -cne 'bin\brace.exe') {
-              throw "error: bin is '$($manifest.bin)', expected 'bin\brace.exe'"
           }
       # The runner account is an administrator, which the Scoop installer
       # refuses unless told otherwise.
