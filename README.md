@@ -49,7 +49,7 @@ The manifest also has `checkver` and `autoupdate` entries, so Scoop's `checkver.
 
 Scoop rewrites the whole file with 4-space indent, so the diff also shows whitespace changes on every line. This repo keeps 2-space indent, which is why `update_packages.py` is the main route.
 
-On every push to `main` and every pull request, `.github/workflows/tests.yml` checks the manifest's keys and its URL, hash, `extract_dir`, license and `bin` values, then installs Scoop, installs brace from `bucket/brace.json` and checks that `brace --version` prints the manifest's version.
+On every push to `main` and every pull request, `.github/workflows/tests.yml` checks the manifest's keys and its URL, hash, `extract_dir`, license and `bin` values. It also checks that `homepage`, `checkver` and the `autoupdate` URLs point at the brace repo and its releases, so a pull request cannot send installs to another host. Then it installs Scoop, installs brace from `bucket/brace.json` and checks that `brace --version` prints the manifest's version.
 
 ## License
 

@@ -34,13 +34,33 @@ jobs:
               'autoupdate.architecture.64bit.url', 'autoupdate.architecture.64bit.extract_dir',
               'autoupdate.hash.url', 'autoupdate.hash.regex'
           )
-          foreach ($path in $required) {
+          function Get-ManifestValue([string]$path) {
               $value = $manifest
               foreach ($name in $path -split '\.') {
                   if (($null -eq $value) -or ($value.PSObject.Properties.Name -notcontains $name)) {
                       throw "error: bucket\brace.json has no $path; restore it from the last commit where this check passed"
                   }
                   $value = $value.$name
+              }
+              return $value
+          }
+          foreach ($path in $required) {
+              $null = Get-ManifestValue $path
+          }
+          # Fixed strings, not values read from the manifest, so a pull request
+          # cannot point the bucket at another host. Single quotes keep $version
+          # and $baseurl literal; Scoop fills them in when it updates.
+          $official = [ordered]@{
+              'homepage' = 'https://github.com/KrzysztofDomanski/brace'
+              'checkver.github' = 'https://github.com/KrzysztofDomanski/brace'
+              'autoupdate.architecture.64bit.url' = 'https://github.com/KrzysztofDomanski/brace/releases/download/v$version/brace-$version-Windows-AMD64.zip'
+              'autoupdate.architecture.64bit.extract_dir' = 'brace-$version-Windows-AMD64'
+              'autoupdate.hash.url' = '$baseurl/SHA256SUMS'
+          }
+          foreach ($path in $official.Keys) {
+              $actual = Get-ManifestValue $path
+              if ($actual -cne $official[$path]) {
+                  throw "error: $path is '$actual', expected '$($official[$path])'"
               }
           }
           $version = $manifest.version
@@ -52,6 +72,10 @@ jobs:
           $expectedDir = $template.extract_dir.Replace('$version', $version)
           if ($release.url -cne $expectedUrl) {
               throw "error: architecture.64bit.url is '$($release.url)', expected '$expectedUrl'"
+          }
+          $releasePrefix = 'https://github.com/KrzysztofDomanski/brace/releases/download/'
+          if (-not $release.url.StartsWith($releasePrefix, [StringComparison]::Ordinal)) {
+              throw "error: architecture.64bit.url is '$($release.url)', expected it to start with '$releasePrefix'"
           }
           if ($release.hash -cnotmatch '^[0-9a-f]{64}\z') {
               throw "error: architecture.64bit.hash is '$($release.hash)'; copy the 64 hex digits for the zip from the release's SHA256SUMS"
