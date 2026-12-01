@@ -1,6 +1,7 @@
 # Checks the commits a push or pull request adds to this bucket, and the
 # checked-out commit too: the repo's file list and file modes, the manifest's
-# keys, its pinned values and its version. tests.yml runs it with the event's
+# keys, its pinned values and its version, which must not be lower than the
+# version in the commit's parent. tests.yml runs it with the event's
 # commit SHAs in EVENT_NAME, PR_BASE_SHA, PR_HEAD_SHA, PUSH_BEFORE_SHA and
 # PUSH_AFTER_SHA. The README shows how to run it locally.
 #
@@ -186,13 +187,14 @@ $official = [ordered]@{
     'autoupdate.hash.url' = '$baseurl/SHA256SUMS'
     'autoupdate.hash.regex' = '$sha256\s+$basename'
 }
+# The same rule as VERSION_PATTERN in brace's release_assets.py. The
+# version goes into the download URL and Scoop's install folder, where
+# characters such as / or # would lead elsewhere. [0-9] because \d also
+# matches non-ASCII digits.
+$versionPattern = '^[0-9]+\.[0-9]+\.[0-9]+\z'
 function Assert-ManifestValues($manifest) {
-    # The same rule as VERSION_PATTERN in brace's release_assets.py. The
-    # version goes into the download URL and Scoop's install folder, where
-    # characters such as / or # would lead elsewhere. [0-9] because \d
-    # also matches non-ASCII digits.
     $version = $manifest.version
-    if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') {
+    if ($version -cnotmatch $versionPattern) {
         throw "version is '$version', expected three numbers such as 0.1.0, as update_packages.py writes it"
     }
     foreach ($path in $official.Keys) {
@@ -220,13 +222,102 @@ function Assert-ManifestValues($manifest) {
         throw "architecture.64bit.extract_dir is '$($release.extract_dir)', expected '$expectedDir'"
     }
 }
+# A manifest for an older release passes every other check, and
+# `scoop update` installs whatever version main names, so a pull request
+# could move users back to a release with a known bug while the version
+# line is the only change a reviewer sees. So each commit's version must
+# be at least its first parent's. For GitHub's merge of a pull request,
+# the first parent is the base branch. Old versions stay installable on
+# purpose through `scoop install brace@<version>`, which reads the
+# history. Only a commit with no parent, or a parent with no manifest,
+# has nothing to compare with; any other failure to read the parent's
+# version fails the check. A deliberate downgrade means editing this rule
+# in the same pull request, where a reviewer sees it.
+function Assert-NotDowngraded([string]$commit, [string]$version) {
+    $parent = Get-FirstParent $commit
+    if (-not $parent) {
+        return
+    }
+    $listed = git ls-tree --name-only $parent -- 'bucket/brace.json'
+    if ($LASTEXITCODE -ne 0) {
+        throw "git ls-tree exited with $LASTEXITCODE; its output above says why"
+    }
+    if (-not $listed) {
+        return
+    }
+    $previous = Get-ManifestVersion $parent
+    if ($previous -cnotmatch $versionPattern) {
+        throw "cannot read the version of bucket\brace.json in the parent commit $parent, so it cannot be compared with $version"
+    }
+    if ((Compare-ReleaseVersion $version $previous) -lt 0) {
+        throw "version goes from $previous in the parent commit back to $version; it must be $previous or newer"
+    }
+}
+# The commit object is read directly, not through git rev-list, because a
+# shallow clone hides the parents of its oldest commit. Only the header, up
+# to the first empty line, counts, so a 'parent' line in the message does not.
+function Get-FirstParent([string]$commit) {
+    $lines = @(git cat-file commit $commit)
+    if ($LASTEXITCODE -ne 0) {
+        throw "git cat-file exited with $LASTEXITCODE; its output above says why"
+    }
+    foreach ($line in $lines) {
+        if ($line -ceq '') {
+            return $null
+        }
+        if ($line -cmatch '^parent ([0-9a-f]{40})\z') {
+            $parent = $Matches[1]
+            $null = git rev-parse --verify --quiet "$parent^{commit}"
+            if ($LASTEXITCODE -ne 0) {
+                throw "the parent commit $parent is not in the checkout, so the version cannot be compared with it; fetch the full history"
+            }
+            return $parent
+        }
+    }
+    return $null
+}
+# Returns $null when the manifest is not JSON, so the caller's version
+# check fails with its own message.
+function Get-ManifestVersion([string]$commit) {
+    $text = @(git show "${commit}:bucket/brace.json") -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "git show exited with $LASTEXITCODE; its output above says why"
+    }
+    try {
+        return ($text | ConvertFrom-Json).version
+    } catch {
+        return $null
+    }
+}
+# Compares two release versions part by part as numbers, so 0.10.0 is
+# newer than 0.9.0, and returns a number below, at or above zero.
+# Comparing by length once leading zeros are dropped, then ordinally,
+# stays exact for numbers of any size.
+function Compare-ReleaseVersion([string]$left, [string]$right) {
+    $leftParts = $left.Split('.')
+    $rightParts = $right.Split('.')
+    for ($i = 0; $i -lt 3; $i++) {
+        $a = $leftParts[$i].TrimStart('0')
+        $b = $rightParts[$i].TrimStart('0')
+        if ($a.Length -ne $b.Length) {
+            return $a.Length - $b.Length
+        }
+        $order = [string]::CompareOrdinal($a, $b)
+        if ($order -ne 0) {
+            return $order
+        }
+    }
+    return 0
+}
+
 # A scratch worktree applies .gitattributes the way a user's clone
 # does, so the manifest is read as Scoop would read it. Removing the
 # worktree also fails if the checkout left files that differ from
 # the commit. RUNNER_TEMP is set only on GitHub's runners.
-$scratchFolder = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$tempFolder = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+$scratchFolder = Join-Path $tempFolder 'scoop-brace-check-commits'
 function Assert-CommitManifest([string]$commit) {
-    $worktree = Join-Path $scratchFolder "commit-$commit"
+    $worktree = Join-Path $scratchFolder $commit
     git worktree add --quiet --detach $worktree $commit
     if ($LASTEXITCODE -ne 0) {
         throw "git worktree add exited with $LASTEXITCODE; its output above says why"
@@ -235,6 +326,7 @@ function Assert-CommitManifest([string]$commit) {
         $manifest = Get-Content -LiteralPath (Join-Path $worktree 'bucket\brace.json') -Raw | ConvertFrom-Json
         Assert-ManifestKeys $manifest ''
         Assert-ManifestValues $manifest
+        Assert-NotDowngraded $commit $manifest.version
     } finally {
         git worktree remove $worktree
     }
@@ -242,13 +334,32 @@ function Assert-CommitManifest([string]$commit) {
         throw "git worktree remove exited with $LASTEXITCODE; its output above says why"
     }
 }
-
-foreach ($commit in Get-NewCommit) {
-    try {
-        Assert-CommitFiles $commit
-        Assert-CommitManifest $commit
-    } catch {
-        throw "error: commit ${commit}: $($_.Exception.Message)"
+# A run that was interrupted leaves its worktree folder, and git's record
+# of it, behind, and git worktree add then refuses the same path. The
+# scratch folder belongs to this script alone, so deleting it is safe, and
+# git worktree prune then drops the records of worktrees whose folders are
+# gone. Running this before and after the checks keeps both clean.
+function Clear-ScratchFolder {
+    if (Test-Path -LiteralPath $scratchFolder) {
+        Remove-Item -LiteralPath $scratchFolder -Recurse -Force
     }
-    Write-Host "commit $commit passes"
+    git worktree prune
+    if ($LASTEXITCODE -ne 0) {
+        throw "git worktree prune exited with $LASTEXITCODE; its output above says why"
+    }
+}
+
+Clear-ScratchFolder
+try {
+    foreach ($commit in Get-NewCommit) {
+        try {
+            Assert-CommitFiles $commit
+            Assert-CommitManifest $commit
+        } catch {
+            throw "error: commit ${commit}: $($_.Exception.Message)"
+        }
+        Write-Host "commit $commit passes"
+    }
+} finally {
+    Clear-ScratchFolder
 }

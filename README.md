@@ -53,7 +53,9 @@ Scoop rewrites the whole file with 4-space indent, so the diff also shows whites
 
 On every push to `main` and every pull request, `.github/workflows/tests.yml` runs `.github/scripts/check-commits.ps1` on each commit the push or pull request adds, and on the merge result of a pull request. For each one it first checks that the repo holds exactly the files the script lists, each a plain file with mode 100644, because Scoop reads any `brace.json` under `bucket/`, at any depth.
 
-It then checks the manifest's keys and its version, description, URL, hash, `extract_dir`, license and `bin` values. The script lists every key the manifest may have, and any other key fails the check, as does a version that is not three numbers such as `0.1.0`. It also checks that `homepage`, `checkver` and the `autoupdate` URLs point at the brace repo and its releases, so a pull request that sends installs to another host fails CI unless it also edits the script, which shows up in review.
+It then checks the manifest's keys and its version, description, URL, hash, `extract_dir`, license and `bin` values. The script lists every key the manifest may have, and any other key fails the check, as does a version that is not three numbers such as `0.1.0`. It also checks that `homepage`, `checkver` and the `autoupdate` URLs point at the brace repo and its releases, so a pull request that sends installs to another host fails CI unless it also edits the script, which shows up in review. A pull request can also edit the script or the workflow, so read every change under `.github/` in full.
+
+The version must be the same as or newer than the one in the commit's parent, with each part compared as a number, because `scoop update` installs whatever version `main` names. For a pull request's merge result, that parent is the base branch. Older versions stay installable on purpose with `scoop install brace@<version>`.
 
 Last, on the pushed commit or the pull request's merge result, the workflow installs Scoop, installs brace from `bucket/brace.json` and checks that `brace --version` prints the manifest's version.
 
@@ -66,7 +68,7 @@ $env:PUSH_AFTER_SHA = git rev-parse HEAD
 powershell -NoProfile -ExecutionPolicy Bypass -File .\.github\scripts\check-commits.ps1
 ```
 
-It checks each commit after `origin/main` up to `HEAD`, prints `commit <sha> passes` for each, and stops at the first commit that fails, with the reason. Set `PUSH_BEFORE_SHA` to `''` to check the whole history. To check a pull request's commits, set `EVENT_NAME` to `pull_request` and `PR_BASE_SHA` and `PR_HEAD_SHA` to its base and head commits. The current `HEAD` is always checked too.
+It checks each commit after `origin/main` up to `HEAD`, prints `commit <sha> passes` for each, and stops at the first commit that fails, with the reason. It reads each commit in a scratch worktree under the `scoop-brace-check-commits` folder in your temp folder, and deletes that folder before and after the run, so an interrupted run leaves nothing that stops the next one. Set `PUSH_BEFORE_SHA` to `''` to check the whole history. To check a pull request's commits, set `EVENT_NAME` to `pull_request` and `PR_BASE_SHA` and `PR_HEAD_SHA` to its base and head commits. The current `HEAD` is always checked too.
 
 ## Merging pull requests
 
