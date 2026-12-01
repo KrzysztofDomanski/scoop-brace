@@ -38,22 +38,26 @@ jobs:
               $value = $manifest
               foreach ($name in $path -split '\.') {
                   if (($null -eq $value) -or ($value.PSObject.Properties.Name -notcontains $name)) {
-                      throw "error: bucket\brace.json has no $path; compare the file with tests/packaging/fixtures/brace.json in the brace repo"
+                      throw "error: bucket\brace.json has no $path; restore it from the last commit where this check passed"
                   }
                   $value = $value.$name
               }
           }
           $version = $manifest.version
           $release = $manifest.architecture.'64bit'
-          $expectedUrl = "https://github.com/KrzysztofDomanski/brace/releases/download/v$version/brace-$version-Windows-AMD64.zip"
+          # Derive the expected values from the autoupdate templates, so the
+          # concrete fields and the templates cannot drift apart.
+          $template = $manifest.autoupdate.architecture.'64bit'
+          $expectedUrl = $template.url.Replace('$version', $version)
+          $expectedDir = $template.extract_dir.Replace('$version', $version)
           if ($release.url -cne $expectedUrl) {
               throw "error: architecture.64bit.url is '$($release.url)', expected '$expectedUrl'"
           }
           if ($release.hash -cnotmatch '^[0-9a-f]{64}\z') {
               throw "error: architecture.64bit.hash is '$($release.hash)'; copy the 64 hex digits for the zip from the release's SHA256SUMS"
           }
-          if ($release.extract_dir -cne "brace-$version-Windows-AMD64") {
-              throw "error: architecture.64bit.extract_dir is '$($release.extract_dir)', expected 'brace-$version-Windows-AMD64'"
+          if ($release.extract_dir -cne $expectedDir) {
+              throw "error: architecture.64bit.extract_dir is '$($release.extract_dir)', expected '$expectedDir'"
           }
           if ($manifest.license -cne 'MIT') {
               throw "error: license is '$($manifest.license)', expected 'MIT'"

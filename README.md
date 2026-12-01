@@ -27,21 +27,29 @@ scoop uninstall brace
 scoop bucket rm brace
 ```
 
-## Supported systems
+## Supported platforms
 
 Windows x64. Windows on ARM64 gets the same x64 build, which runs under emulation. For Linux and macOS, see the install options in the [brace README](https://github.com/KrzysztofDomanski/brace#install).
 
 ## How the manifest is updated
 
-Each brace release publishes the zip and a `SHA256SUMS` file. After a release, the brace repo's `scripts/update_packages.py` rewrites the version, URL, hash and `extract_dir` in `bucket/brace.json` from that `SHA256SUMS`:
+Each brace release publishes the zip and a `SHA256SUMS` file. After a release, `scripts/update_packages.py` in the brace repo rewrites the version, URL, hash and `extract_dir` in `bucket/brace.json` from that `SHA256SUMS`. Run it from the root of a brace clone, with this bucket cloned next to it:
 
 ```sh
 python scripts/update_packages.py --version X.Y.Z --bucket ../scoop-brace
 ```
 
-It changes nothing else in the file and never runs git. The change is then reviewed, committed and pushed here by hand. The manifest also has `checkver` and `autoupdate` entries, so Scoop's `checkver.ps1 -u` can make the same update, taking the hash from the release's `SHA256SUMS`.
+It changes nothing else in the file and never runs git. The change is then reviewed, committed and pushed here by hand.
 
-On every push and pull request, `.github/workflows/tests.yml` checks that the manifest has the keys Scoop needs, installs Scoop, installs brace from `bucket/brace.json` and checks that `brace --version` prints the manifest's version.
+The manifest also has `checkver` and `autoupdate` entries, so Scoop's `checkver.ps1` can make the same update, taking the hash from the release's `SHA256SUMS`. From the root of this repo:
+
+```powershell
+& "$(scoop prefix scoop)\bin\checkver.ps1" -App brace -Dir .\bucket -Update
+```
+
+Scoop rewrites the whole file with 4-space indent, so the diff also shows whitespace changes on every line. This repo keeps 2-space indent, which is why `update_packages.py` is the main route.
+
+On every push to `main` and every pull request, `.github/workflows/tests.yml` checks the manifest's keys and its URL, hash, `extract_dir`, license and `bin` values, then installs Scoop, installs brace from `bucket/brace.json` and checks that `brace --version` prints the manifest's version.
 
 ## License
 
