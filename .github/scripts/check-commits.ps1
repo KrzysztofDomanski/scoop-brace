@@ -177,7 +177,7 @@ function Join-KeyPath([string]$path, [string]$name) {
 # prints it, so a free string could carry terminal escape codes.
 $repo = 'https://github.com/KrzysztofDomanski/brace'
 $official = [ordered]@{
-    'description' = 'Cargo-style command-line front end for CMake projects'
+    'description' = 'Command-line front end for CMake projects'
     'homepage' = $repo
     'license' = 'MIT'
     'bin' = 'bin\brace.exe'
