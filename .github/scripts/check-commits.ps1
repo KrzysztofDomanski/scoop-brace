@@ -1,9 +1,11 @@
 # Checks the commits a push or pull request adds to this bucket, and the
 # checked-out commit too: the repo's file list and file modes, the manifest's
 # keys, its pinned values and its version, which must not be lower than the
-# version in the commit's parent. tests.yml runs it with the event's
-# commit SHAs in EVENT_NAME, PR_BASE_SHA, PR_HEAD_SHA, PUSH_BEFORE_SHA and
-# PUSH_AFTER_SHA. The README shows how to run it locally.
+# version in the commit's parent. On a push, the pushed head's version must
+# also not be lower than the version main had before the push. tests.yml
+# runs it with the event's commit SHAs in EVENT_NAME, PR_BASE_SHA,
+# PR_HEAD_SHA, PUSH_BEFORE_SHA and PUSH_AFTER_SHA. The README shows how to
+# run it locally.
 #
 # `scoop install brace@<version>` takes the manifest for an older version from
 # this repo's git history, so every commit that reaches main must pass, not
@@ -50,8 +52,7 @@ function Get-EventRange {
     }
     throw "error: EVENT_NAME is '$env:EVENT_NAME', expected push or pull_request"
 }
-function Get-NewCommit {
-    $range = Get-EventRange
+function Get-NewCommit($range) {
     $revisions = @($range.Head)
     if ($range.Base) {
         Assert-CommitPresent $range.Base
@@ -227,31 +228,58 @@ function Assert-ManifestValues($manifest) {
 # could move users back to a release with a known bug while the version
 # line is the only change a reviewer sees. So each commit's version must
 # be at least its first parent's. For GitHub's merge of a pull request,
-# the first parent is the base branch. Old versions stay installable on
-# purpose through `scoop install brace@<version>`, which reads the
-# history. Only a commit with no parent, or a parent with no manifest,
-# has nothing to compare with; any other failure to read the parent's
-# version fails the check. A deliberate downgrade means editing this rule
-# in the same pull request, where a reviewer sees it.
+# the first parent is the base branch. A push of several commits, or a
+# merge whose first parent is old, could still end lower than main was,
+# so on a push the pushed head's version must also be at least the one
+# in the commit main pointed to before the push; see
+# Assert-PushNotDowngraded. Old versions stay installable on purpose
+# through `scoop install brace@<version>`, which reads the history. Only
+# a commit with no parent, a push that creates the branch, or a compared
+# commit with no manifest, has nothing to compare with; any other failure
+# to read a previous version fails the check. A deliberate downgrade
+# means editing this rule in the same pull request, where a reviewer
+# sees it.
 function Assert-NotDowngraded([string]$commit, [string]$version) {
     $parent = Get-FirstParent $commit
-    if (-not $parent) {
-        return
+    if ($parent) {
+        Assert-NotLowerThan $version $parent 'the parent commit'
     }
-    $listed = git ls-tree --name-only $parent -- 'bucket/brace.json'
+}
+# Throws if $version is lower than the manifest's version in $commit,
+# which $label names in messages. Passes if that commit has no manifest.
+function Assert-NotLowerThan([string]$version, [string]$commit, [string]$label) {
+    $listed = git ls-tree --name-only $commit -- 'bucket/brace.json'
     if ($LASTEXITCODE -ne 0) {
         throw "git ls-tree exited with $LASTEXITCODE; its output above says why"
     }
     if (-not $listed) {
         return
     }
-    $previous = Get-ManifestVersion $parent
+    $previous = Get-ManifestVersion $commit
     if ($previous -cnotmatch $versionPattern) {
-        throw "cannot read the version of bucket\brace.json in the parent commit $parent, so it cannot be compared with $version"
+        throw "cannot read the version of bucket\brace.json in $label $commit, so it cannot be compared with $version"
     }
     if ((Compare-ReleaseVersion $version $previous) -lt 0) {
-        throw "version goes from $previous in the parent commit back to $version; it must be $previous or newer"
+        throw "version goes from $previous in $label $commit back to $version; it must be $previous or newer"
     }
+}
+# The range's base is the commit main pointed to before the push, which
+# Get-NewCommit has already found in the checkout. It is $null for a
+# push that creates the branch, which leaves only the per-commit rule.
+function Assert-PushNotDowngraded($range) {
+    if (-not (Test-SameText $env:EVENT_NAME 'push') -or -not $range.Base) {
+        return
+    }
+    try {
+        $version = Get-ManifestVersion $range.Head
+        if ($version -cnotmatch $versionPattern) {
+            throw "cannot read the version of bucket\brace.json, so it cannot be compared with main before this push"
+        }
+        Assert-NotLowerThan $version $range.Base 'main before this push, commit'
+    } catch {
+        throw "error: commit $($range.Head): $($_.Exception.Message)"
+    }
+    Write-Host "commit $($range.Head) is not lower than main before this push, commit $($range.Base)"
 }
 # The commit object is read directly, not through git rev-list, because a
 # shallow clone hides the parents of its oldest commit. Only the header, up
@@ -351,7 +379,8 @@ function Clear-ScratchFolder {
 
 Clear-ScratchFolder
 try {
-    foreach ($commit in Get-NewCommit) {
+    $range = Get-EventRange
+    foreach ($commit in Get-NewCommit $range) {
         try {
             Assert-CommitFiles $commit
             Assert-CommitManifest $commit
@@ -360,6 +389,7 @@ try {
         }
         Write-Host "commit $commit passes"
     }
+    Assert-PushNotDowngraded $range
 } finally {
     Clear-ScratchFolder
 }

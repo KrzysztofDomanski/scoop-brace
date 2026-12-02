@@ -38,7 +38,7 @@ On pushes to `main` and pull requests, `.github/workflows/tests.yml` runs `.gith
 - the repo holds exactly the listed files, each a plain file with mode 100644 (Scoop reads any `brace.json` under `bucket/`, at any depth);
 - the manifest has only the listed keys, the expected version, description, URL, hash, `extract_dir`, license and `bin`, and a version of three numbers (`X.Y.Z`);
 - `homepage`, `checkver` and the `autoupdate` URLs point at the brace repo and its releases;
-- the version is at least the parent commit's (the base branch, for a merge result), compared part by part as numbers, because `scoop update` installs whatever `main` names.
+- the version is at least the parent commit's (the base branch, for a merge result), and on a push the pushed head's version is also at least the one `main` had before the push, so a multi-commit push or a merge cannot end lower; versions are compared part by part as numbers, because `scoop update` installs whatever `main` names.
 
 It then installs brace with Scoop and checks that `brace --version` prints the manifest's version. Pull requests can edit the script and workflow too, so read every `.github/` change in full.
 

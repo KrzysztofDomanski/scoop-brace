@@ -30,7 +30,8 @@ jobs:
       # Every commit that reaches main must pass, not only the last one; the
       # script says why. A pull request adds the commits from its base to its
       # head; the checkout is GitHub's merge of the two, which the later steps
-      # install, so that commit is checked too. The event values come in
+      # install, so that commit is checked too. A push's head is also compared
+      # with the version main had before the push. The event values come in
       # through env, never pasted into the script.
       - name: Check every new commit
         env:
